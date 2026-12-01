@@ -316,3 +316,23 @@ fn a_lens_known_only_by_its_specification_is_read_again_and_named() {
     crate::cmd::lens_refresh::apply(&mut s, vec![(again, Ok(named("18.0-200.0 mm f/3.5-6.3")))]).unwrap();
     assert_eq!(s.catalog.photo(PhotoId(1)).unwrap().meta.lens, "Testcam 18-200mm f/3.5-6.3", "a name stays");
 }
+
+/// A specification that also resembles a lens in the database is still only a specification: its file gets a profile
+/// only from a profile named exactly so, hence an ordinary start leaves it alone (HDR merges of Nikon raws carry the
+/// specification alone, and were read whole at every start).
+#[test]
+fn a_specification_resembling_a_known_lens_is_not_read_at_every_start() {
+    let mut s = Session::new();
+    for p in [raw(1, "50.0 mm f/1.8", false), raw(2, "50mm F1.8", false)] {
+        s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    }
+    let db = lightcraft_lensdb::LensDb::parse(DB).unwrap();
+    assert!(crate::lens_profiles::profile_name(&db, "Testcam TC-1", "50.0 mm f/1.8").is_some(), "it resembles the database's lens");
+    let ids = |again, spec_names| {
+        let listed = crate::cmd::lens_refresh::missing(&s.catalog, &db, None, again, spec_names);
+        listed.iter().map(|m| m.id.0).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(false, false), [2], "an ordinary start: the named lens only");
+    assert_eq!(ids(false, true), [1, 2], "once per lens reader");
+    assert_eq!(ids(true, false), [1, 2], "and when the database's files were replaced");
+}
