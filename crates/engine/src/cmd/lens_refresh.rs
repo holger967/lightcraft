@@ -49,10 +49,11 @@ pub fn missing(cat: &Catalog, db: &lightcraft_lensdb::LensDb, ids: Option<&[Phot
             let lens = p.meta.lens.trim();
             match &p.embedded_lens {
                 None if lens.is_empty() => again,
-                // a lens known only by its specification (a Nikon DSLR's): a newer reader may name it now
-                None => {
-                    (spec_names && lightcraft_meta::is_lens_spec_name(lens)) || crate::lens_profiles::profile_name(db, &p.meta.camera, lens).is_some()
-                }
+                // a lens known only by its specification (a Nikon DSLR's): a newer reader may name it now. Resembling
+                // a lens in the database doesn't list it (reading the file needs an exact name, `lens_profiles::lookup`):
+                // it would be read whole at every start
+                None if lightcraft_meta::is_lens_spec_name(lens) => spec_names,
+                None => crate::lens_profiles::profile_name(db, &p.meta.camera, lens).is_some(),
                 Some(_) => again && from_database(p),
             }
         })
