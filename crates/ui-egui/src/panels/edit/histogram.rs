@@ -55,6 +55,14 @@ impl DisplayRange {
         Some(Self { stops, limit: hdr.peak().log2() })
     }
 
+    /// Where the display's limit sits on the histogram's HDR scale of `axis` stops, as a fraction from
+    /// SDR white (0) to the scale's end (1). `None` on an SDR display (no headroom: the HDR side is all
+    /// past it) and when the display shows the whole scale. Not tied to the edit's own limit: like
+    /// Lightroom's, the line shows the display whatever the edit reaches.
+    fn edge(self, axis: f32) -> Option<f32> {
+        (self.stops > 0.0 && axis > 0.0 && self.stops < axis).then(|| self.stops / axis)
+    }
+
     /// The sentence for the tooltip and screen readers.
     fn sentence(self) -> String {
         let tr = crate::i18n::tr;
@@ -145,7 +153,12 @@ pub(crate) fn histogram(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId)
         }
         let y = plot.bottom() + 18.0;
         p.text(pos2((plot.left() + x0) / 2.0, y), Align2::CENTER_CENTER, crate::i18n::tr("SDR"), t.font(12.5), t.text_label);
-        p.text(pos2((x0 + plot.right()) / 2.0, y), Align2::CENTER_CENTER, crate::i18n::tr("HDR"), t.font(12.5), t.text_label);
+        // the stops this display shows above SDR white, in words beside the line
+        let hdr_label = match shown.filter(|d| d.stops > 0.0) {
+            Some(d) => format!("{} · {:.1}", crate::i18n::tr("HDR"), d.stops),
+            None => crate::i18n::tr("HDR").to_string(),
+        };
+        p.text(pos2((x0 + plot.right()) / 2.0, y), Align2::CENTER_CENTER, hdr_label, t.font(12.5), t.text_label);
         let info = Rect::from_center_size(pos2(plot.right() - 16.0, y), vec2(14.0, 14.0));
         paint(p, info, Icon::Info, t.text_label);
         let tip = crate::i18n::tr(
@@ -178,6 +191,17 @@ pub(crate) fn histogram(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId)
                 let x = x0 + (plot.right() - x0) * (limit / b.stops).clamp(0.0, 1.0);
                 p.rect_filled(Rect::from_min_max(pos2(x, plot.top()), plot.max), 0.0, Color32::from_black_alpha(70));
                 p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, Color32::from_rgb(230, 150, 60)));
+            }
+            // the display's HDR limit now (its headroom, at the OS brightness): brighter parts of the edit are
+            // blended towards its SDR version. Follows the headroom as it changes, about once a second.
+            if let Some(f) = shown.and_then(|d| d.edge(b.stops)) {
+                let x = x0 + (plot.right() - x0) * f;
+                p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.5, t.accent));
+                let edge = Rect::from_min_max(pos2(x - 5.0, plot.top()), pos2(x + 5.0, plot.bottom()));
+                register(ui, "histogram:displayLimit", edge);
+                if let Some(d) = shown {
+                    ui.interact(edge, egui::Id::unique(("hdrDisplayEdge", id)), Sense::hover()).on_hover_text(d.sentence());
+                }
             }
         }
         flow.paint_curve(p, plot, &h);
@@ -402,6 +426,51 @@ mod tests {
         // another photo, or nothing rendered yet
         assert_eq!(live_hdr_histogram(Some(&kept), PhotoId(8), true), None);
         assert_eq!(live_hdr_histogram(None, id, true), None);
+    }
+
+    /// The display's HDR limit line: drawn wherever the display's headroom falls on the HDR scale, also past the
+    /// edit's own limit (it went missing when it was tied to that), and moved when the headroom changes.
+    #[test]
+    fn the_display_limit_follows_the_headroom_not_the_edit() {
+        let d = |stops: f32, limit: f32| DisplayRange { stops, limit };
+        assert_eq!(d(1.0, 3.0).edge(4.0), Some(0.25));
+        assert_eq!(d(2.0, 3.0).edge(4.0), Some(0.5), "the display got brighter: the line moves right");
+        assert_eq!(d(2.5, 1.0).edge(4.0), Some(0.625), "an edit reaching less than the display still shows the line");
+        assert_eq!(d(0.0, 3.0).edge(4.0), None, "an SDR display has no limit above SDR white");
+        assert_eq!(d(4.0, 3.0).edge(4.0), None, "the whole scale shows");
+        assert_eq!(d(1.0, 3.0).edge(0.0), None);
+    }
+
+    /// Pressing HDR in the Edit panel: the histogram becomes the HDR one (SDR and HDR sections) and still has a
+    /// curve: the plot is not left empty.
+    #[test]
+    fn pressing_hdr_shows_a_filled_hdr_histogram() {
+        use crate::headless::Headless;
+        use crate::{LightcraftApp, Services};
+        use std::time::Duration;
+
+        let app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Services { png: None, ..Default::default() });
+        let mut h = Headless::new(app, [1400.0, 1000.0], 1.0);
+        let r = h.request("ui.set", json!({"view": "detail", "right": "edit"}), Duration::from_secs(20));
+        assert_eq!(r["ok"], true, "{r}");
+        h.settle(Duration::from_secs(120));
+        let id = h.app.session.active().expect("a photo in the loupe");
+        let sdr = preview_histogram(&h.app, id).expect("an SDR histogram");
+        assert!(sdr.hdr.is_none() && sdr.total > 0, "SDR first");
+        h.app.run("develop.hdr", json!({"enabled": true})).expect("develop.hdr");
+        h.settle(Duration::from_secs(120));
+        for _ in 0..60 {
+            h.step();
+        }
+        let main = h.app.renderer.textures.get(&Slot::Main).map(|t| (t.photo == id, t.histogram.as_ref().map(|x| (x.total, x.hdr.is_some()))));
+        let hist = preview_histogram(&h.app, id);
+        let shown = steady_hdr_histogram(&h.view.ctx, id, true, hist.clone());
+        let summary =
+            |x: &Option<Histogram>| x.as_ref().map(|x| (x.total, x.hdr.map(|b| (b.from, b.stops)), x.luma.iter().filter(|v| **v > 0).count()));
+        eprintln!("main tex: {main:?}\npreview: {:?}\nshown: {:?}", summary(&hist), summary(&shown));
+        let shown = shown.expect("a histogram is shown after pressing HDR");
+        assert!(shown.hdr.is_some(), "the HDR histogram");
+        assert!(shown.total > 0 && shown.luma.iter().any(|v| *v > 0), "the HDR histogram has pixels in it");
     }
 
     /// Issue #1751: Windows and Linux read Ctrl where macOS reads Cmd, and a rebound shortcut shows.
