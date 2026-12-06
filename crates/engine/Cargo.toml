@@ -38,6 +38,8 @@ lightcraft-merge = { workspace = true }
 lightcraft-geocode = { workspace = true }
 lightcraft-slideshow = { workspace = true }
 rayon = { workspace = true }
+# below-normal priority for the bulk-work threads (`workers`)
+lightcraft-sysmem = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

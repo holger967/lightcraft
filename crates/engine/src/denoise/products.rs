@@ -224,6 +224,7 @@ pub(crate) fn make_product(spec: &JobSpec, progress: Option<&Progress>) -> Resul
         .num_threads(params.parallel)
         .stack_size(STACK)
         .thread_name(|i| format!("denoise-{i}"))
+        .start_handler(|_| crate::workers::lower())
         .build()
         .map_err(|e| MakeError::Failed(format!("could not start the worker threads: {e}")))?;
     let rgb = pool.install(|| denoise_bayer(&mosaic.data, mosaic.width, mosaic.height, layout, runner, &params, &ctl))?;

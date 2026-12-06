@@ -91,6 +91,7 @@ mod sync_same;
 pub mod text;
 mod view;
 pub mod walk;
+pub mod workers;
 
 use std::sync::Arc;
 

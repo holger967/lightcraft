@@ -541,7 +541,14 @@ fn run_all(jobs: Vec<PhotoJobs>, state: &PreviewBuild, task: Option<&TaskGuard>,
     std::thread::scope(|sc| {
         for k in 1..lanes.max(1) {
             // a lane that can't start leaves its photos to the others (and to this thread)
-            if std::thread::Builder::new().name(format!("previews-{k}")).spawn_scoped(sc, work).is_err() {
+            if std::thread::Builder::new()
+                .name(format!("previews-{k}"))
+                .spawn_scoped(sc, move || {
+                    crate::workers::lower();
+                    work()
+                })
+                .is_err()
+            {
                 break;
             }
         }
@@ -641,11 +648,16 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
             drop(run);
             Err(std::io::Error::other("no thread (test)"))
         } else {
-            std::thread::Builder::new().name("lc-build-previews".into()).spawn(move || run_all(jobs, &run.state, run.task.as_ref(), lanes, force))
+            std::thread::Builder::new().name("lc-build-previews".into()).spawn(move || {
+                crate::workers::lower();
+                run_all(jobs, &run.state, run.task.as_ref(), lanes, force)
+            })
         };
         #[cfg(not(test))]
-        let started =
-            std::thread::Builder::new().name("lc-build-previews".into()).spawn(move || run_all(jobs, &run.state, run.task.as_ref(), lanes, force));
+        let started = std::thread::Builder::new().name("lc-build-previews".into()).spawn(move || {
+            crate::workers::lower();
+            run_all(jobs, &run.state, run.task.as_ref(), lanes, force)
+        });
         if let Err(e) = started {
             // never started: not left "running", which would hold every later build back, and the
             // build it was to replace carries on
@@ -919,10 +931,16 @@ fn smart(s: &mut Session, p: &Value) -> Result<Value> {
             drop(work);
             Err(std::io::Error::other("no thread (test)"))
         } else {
-            std::thread::Builder::new().name("lc-smart-previews".into()).spawn(work)
+            std::thread::Builder::new().name("lc-smart-previews".into()).spawn(move || {
+                crate::workers::lower();
+                work()
+            })
         };
         #[cfg(not(test))]
-        let started = std::thread::Builder::new().name("lc-smart-previews".into()).spawn(work);
+        let started = std::thread::Builder::new().name("lc-smart-previews".into()).spawn(move || {
+            crate::workers::lower();
+            work()
+        });
         if let Err(e) = started {
             // never started: not left "running", and the background build it was to replace carries on
             // (CodeRabbit on #3077)

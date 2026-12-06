@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 lightcraft-raster = { workspace = true }
+# the job workers run below normal priority
+lightcraft-sysmem = { workspace = true }
 siphasher = { workspace = true }
 craft-image-codecs = { workspace = true }
 log = { workspace = true }

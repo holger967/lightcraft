@@ -495,6 +495,8 @@ fn main() -> eframe::Result {
         logging::record_panics(logger);
     }
     alloc_release::install();
+    // before anything uses rayon: the photos' parallel work runs below normal priority, the window's thread doesn't
+    lightcraft_engine::workers::init_global_pool();
     let nightly = launch_profile::current().is_nightly();
     // Nightly has no control server: an inherited port variable or flag must not open a socket the
     // Launcher did not agree to (the options are still accepted and ignored, so the CLI help stays true).

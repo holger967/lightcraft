@@ -4205,6 +4205,7 @@ dependencies = [
  "lightcraft-scenes",
  "lightcraft-segment",
  "lightcraft-slideshow",
+ "lightcraft-sysmem",
  "lightcraft-testkit",
  "log",
  "miniz_oxide 0.9.1",
@@ -4381,6 +4382,7 @@ version = "0.22.0"
 dependencies = [
  "craft-image-codecs",
  "lightcraft-raster",
+ "lightcraft-sysmem",
  "log",
  "siphasher",
 ]
@@ -4462,6 +4464,9 @@ dependencies = [
 [[package]]
 name = "lightcraft-sysmem"
 version = "0.22.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "lightcraft-testkit"

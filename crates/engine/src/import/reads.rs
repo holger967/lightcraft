@@ -443,7 +443,10 @@ impl Pool<'_> {
         let start = |n: usize| -> std::io::Result<Arc<Worker>> {
             let me = Arc::new(Worker::default());
             let (mine, shared) = (me.clone(), shared.clone());
-            std::thread::Builder::new().name(format!("{}-{n}", self.name)).spawn(move || worker_loop(mine, shared))?;
+            std::thread::Builder::new().name(format!("{}-{n}", self.name)).spawn(move || {
+                crate::workers::lower();
+                worker_loop(mine, shared)
+            })?;
             Ok(me)
         };
         let mut live: Vec<Arc<Worker>> = Vec::new();

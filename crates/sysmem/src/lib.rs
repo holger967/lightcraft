@@ -6,8 +6,15 @@
 //! everything ever decoded. `malloc_zone_pressure_relief` (libSystem) returns those pages now.
 //! Elsewhere (glibc, Windows) blocks this large are unmapped when freed: nothing to do.
 //!
-//! This is LightCraft's only crate allowed `unsafe` (one FFI call, in `macos`). Its API is safe,
-//! and on failure or on other platforms it simply releases nothing.
+//! It also lowers the priority of the calling thread ([`lower_this_thread`]), for the threads that
+//! do bulk work: on Windows they ran at the same priority as every other program's, so an import
+//! that kept twenty-odd of them busy left the rest of the machine waiting (other programs' threads
+//! stalled 100–240 ms at a time, measured with the D800E night shoot). One step below normal was not
+//! enough (as bad); two steps (`THREAD_PRIORITY_LOWEST`): 20 ms at worst, and the import took as long.
+//!
+//! This is one of LightCraft's two crates allowed `unsafe` (one FFI call each, in `macos` and
+//! `windows`; the other is `lightcraft-wincolor`). Its API is safe, and on failure or on other
+//! platforms it simply releases nothing and lowers nothing.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 /// Return free allocator pages to the system. Returns the number of bytes released (always 0 on
@@ -21,6 +28,43 @@ pub fn release_free_memory() -> usize {
     #[cfg(not(target_os = "macos"))]
     {
         0
+    }
+}
+
+/// Run the calling thread below normal priority from now on: for a worker thread that does bulk or
+/// background work (decoding, rendering, scanning), never for the thread that draws the window, so
+/// other programs (and LightCraft's own window) are served first and the worker gets every cycle
+/// they leave, which on an otherwise idle machine is all of them. Windows only
+/// (`THREAD_PRIORITY_LOWEST`: two steps below normal, as one step was not enough, see the module docs);
+/// elsewhere it does nothing. Returns whether the priority was lowered.
+pub fn lower_this_thread() -> bool {
+    #[cfg(windows)]
+    {
+        windows::lower_this_thread()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+
+    pub fn lower_this_thread() -> bool {
+        // SAFETY: `GetCurrentThread` returns a pseudo-handle for the calling thread that needs no closing and is
+        // always valid in that thread; `SetThreadPriority` only changes that thread's scheduling priority, reads
+        // and writes no memory of ours, and reports failure through its return value (0).
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) != 0 }
+    }
+
+    /// The calling thread's priority (tests).
+    #[cfg(test)]
+    pub fn this_thread_priority() -> i32 {
+        // SAFETY: as above; `GetThreadPriority` only reads the calling thread's priority.
+        unsafe { windows_sys::Win32::System::Threading::GetThreadPriority(GetCurrentThread()) }
     }
 }
 
@@ -45,7 +89,22 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use super::release_free_memory;
+    use super::{lower_this_thread, release_free_memory};
+
+    #[test]
+    fn a_lowered_thread_runs_below_normal_and_others_keep_theirs() {
+        let lowered = std::thread::spawn(|| {
+            let done = lower_this_thread();
+            #[cfg(windows)]
+            assert_eq!(super::windows::this_thread_priority(), windows_sys::Win32::System::Threading::THREAD_PRIORITY_LOWEST);
+            done
+        })
+        .join();
+        assert_eq!(lowered.ok(), Some(cfg!(windows)));
+        // only the thread that asked: this one is where it was
+        #[cfg(windows)]
+        assert_eq!(super::windows::this_thread_priority(), windows_sys::Win32::System::Threading::THREAD_PRIORITY_NORMAL);
+    }
 
     #[test]
     fn releasing_with_nothing_freed_is_harmless() {

@@ -318,6 +318,7 @@ fn scan_pool(pace: Pace) -> Option<&'static rayon::ThreadPool> {
         rayon::ThreadPoolBuilder::new()
             .num_threads(pool_threads_for(cores(), pace, cap_from_env()))
             .thread_name(move |i| format!("lightcraft-faces-{}-{i}", pace as u8))
+            .start_handler(|_| crate::workers::lower())
             .build()
             .ok()
     })
@@ -356,6 +357,7 @@ impl Worker {
         for i in 0..threads.clamp(1, MAX_WORKERS) {
             let (rx, tx, limit) = (job_rx.clone(), done_tx.clone(), limit.clone());
             let spawned = std::thread::Builder::new().name(format!("lightcraft-faces-{i}")).spawn(move || {
+                crate::workers::lower();
                 loop {
                     // the lock is held only while waiting for a job, never while working on one; the threads end when
                     // the session (the only sender) is dropped

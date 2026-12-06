@@ -70,7 +70,14 @@ pub(super) fn run_batch_with(
         for k in 1..lanes {
             let q = &queue;
             // a lane that can't start leaves its photos to the others (and to this thread)
-            if std::thread::Builder::new().name(format!("export-{k}")).spawn_scoped(sc, move || q.work()).is_err() {
+            if std::thread::Builder::new()
+                .name(format!("export-{k}"))
+                .spawn_scoped(sc, move || {
+                    crate::workers::lower();
+                    q.work()
+                })
+                .is_err()
+            {
                 break;
             }
         }

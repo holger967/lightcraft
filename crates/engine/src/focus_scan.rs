@@ -211,6 +211,7 @@ fn start(s: &mut Session, list: Vec<(PhotoId, String)>, pace: Pace) -> std::resu
     std::thread::Builder::new()
         .name("focus-points".into())
         .spawn(move || {
+            crate::workers::lower();
             for (id, path) in list {
                 loop {
                     if worker_cancel.load(Ordering::Relaxed) {

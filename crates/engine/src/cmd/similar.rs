@@ -138,7 +138,14 @@ pub fn measure(reads: Reads, cancel: &AtomicBool, progress: &(dyn Fn(usize) + Sy
     std::thread::scope(|sc| {
         for k in 1..lanes.max(1) {
             // a lane that can't start leaves its photos to the others (and to this thread)
-            if std::thread::Builder::new().name(format!("similar-{k}")).spawn_scoped(sc, work).is_err() {
+            if std::thread::Builder::new()
+                .name(format!("similar-{k}"))
+                .spawn_scoped(sc, move || {
+                    crate::workers::lower();
+                    work()
+                })
+                .is_err()
+            {
                 break;
             }
         }

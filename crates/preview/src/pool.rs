@@ -125,6 +125,8 @@ impl<S: Copy + Eq + Hash + Send + 'static, R: Send + 'static> JobPool<S, R> {
                 let shared = self.shared.clone();
                 let tx = self.tx.clone();
                 let spawned = std::thread::Builder::new().name(format!("lc-job-{i}")).spawn(move || {
+                    // bulk work (decodes, renders): other programs and the window's thread come first
+                    let _ = lightcraft_sysmem::lower_this_thread();
                     let _ended = Ended(&shared);
                     while let Some(e) = take(&shared, true) {
                         let t0 = std::time::Instant::now();
