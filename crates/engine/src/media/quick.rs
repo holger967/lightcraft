@@ -137,7 +137,14 @@ pub(super) fn embedded_thumb_key(k: Hash128) -> Hash128 {
 /// out even before catalog rechecking finishes, and distinguish sensor from preview-only
 /// pixels after Reload. Other formats keep their existing keys. This is deliberately not
 /// part of `content_key`: smart previews and denoise products identify the original file.
+///
+/// NEF and NRW decoding changed when their samples stuck below the white level started counting as clipped
+/// (`lightcraft_raw`'s clip lift): renders cached before it show clipped lights magenta, so they are keyed apart.
 pub(super) fn decoder_key(p: &Photo) -> u64 {
+    if p.format.eq_ignore_ascii_case("NEF") || p.format.eq_ignore_ascii_case("NRW") {
+        let h = Hasher128::new().str("nikon-clip-lift-v1").finish();
+        return ((h.0 as u64) ^ ((h.0 >> 64) as u64)) | 1;
+    }
     if !p.format.eq_ignore_ascii_case("ORF") {
         return 0;
     }

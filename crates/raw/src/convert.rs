@@ -51,8 +51,10 @@ pub(crate) fn decode_reduced(bytes: &[u8], min_long: usize) -> Result<Option<Raw
 /// What LightCraft adds to every decoded file of these makers.
 fn finish(img: &mut RawImage) {
     // DNG writers state a white level the sensor may never reach; samples stuck at the real saturation point are
-    // raised to the white level so they count as clipped
-    if matches!(img.format, RawFormat::Dng | RawFormat::CfaTiff) {
+    // raised to the white level so they count as clipped. Nikon too: a D800E NEF states 16320 while its green
+    // saturates at 15781, so clipped lights (green stuck short of white, red and blue at it) turned magenta once
+    // white balance scaled red and blue past green, most visibly with Exposure or Highlights pulled down
+    if lifts_clipped_samples(img.format) {
         img.lift_clipped_samples();
     }
     // a CRW's rotation is its ImageInfo record's, not an Exif tag's
@@ -62,6 +64,11 @@ fn finish(img: &mut RawImage) {
     if matches!(img.format, RawFormat::Nef | RawFormat::Nrw) && img.color.kelvin_presets.is_none() {
         img.color.kelvin_presets = img.metadata.model.as_deref().and_then(|model| crate::kelvin_builtin::find(img.metadata.make.as_deref(), model));
     }
+}
+
+/// Whether a format's samples stuck below its stated white level are raised to it ([`RawImage::lift_clipped_samples`], from the lower edge of each plateau's shoulder).
+pub(crate) fn lifts_clipped_samples(format: RawFormat) -> bool {
+    matches!(format, RawFormat::Dng | RawFormat::CfaTiff | RawFormat::Nef | RawFormat::Nrw)
 }
 
 /// The file's Exif as [`Metadata`], with `size` (the developed size) as its width and height. A CRW has no Exif:
@@ -244,6 +251,49 @@ mod tests {
         let c = color(craft_raw::ColorData { kelvin_presets: pair, ..Default::default() });
         assert_eq!(c.kelvin_presets, crate::kelvin_presets::KelvinPresets::from_neutral_pair(A, D65));
         assert!(c.kelvin_presets.is_some());
+    }
+
+    /// A Nikon raw whose green piles up below the stated white level (a D800E: 15781 under 16320) has those samples
+    /// raised to it, so highlight handling sees them as clipped and the lights don't turn magenta.
+    #[test]
+    fn a_nef_green_stuck_below_white_counts_as_clipped() {
+        use crate::{BlackLevel, Cfa, OpcodeLists, RawData};
+        let (w, h) = (64, 64);
+        let data = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let v = 600 + ((i * 7919) % 20000) as u16;
+                // green (RGGB: x + y odd) saturates early, red and blue at the top of the range
+                if (x + y) % 2 == 1 { v.min(15781) } else { v.min(16383) }
+            })
+            .collect();
+        let mut img = RawImage {
+            format: RawFormat::Nef,
+            width: w,
+            height: h,
+            cpp: 1,
+            data: RawData::U16(data),
+            cfa: Cfa::bayer("RGGB"),
+            bits: 14,
+            black: BlackLevel::uniform(0.0),
+            white: vec![16320.0],
+            active_area: Rect::new(0, 0, w, h),
+            crop: Rect::new(0, 0, w, h),
+            orientation: Orientation::Normal,
+            color: ColorData::default(),
+            wb_multipliers: None,
+            linearized: false,
+            pixel_aspect: 1.0,
+            opcodes: OpcodeLists::default(),
+            metadata: Metadata::default(),
+            lens_metadata: Default::default(),
+        };
+        assert_eq!(img.saturation_points()[1], Some(15781));
+        finish(&mut img);
+        let RawData::U16(d) = &img.data else { unreachable!() };
+        assert!(d.iter().all(|v| *v != 15781), "the green plateau went to the white level");
+        assert!(d.iter().filter(|v| **v == 16320).count() > 100);
+        assert!(lifts_clipped_samples(RawFormat::Nrw) && !lifts_clipped_samples(RawFormat::Cr2), "other makers unchanged");
     }
 
     #[test]

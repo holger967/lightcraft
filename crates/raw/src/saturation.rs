@@ -27,6 +27,24 @@ const ABOVE_MARGIN: f32 = 0.01;
 /// How far below the plateau the "average value just below it" reaches.
 const NEIGHBOURHOOD: usize = 64;
 
+/// How far below a plateau its shoulder may reach, as a share of the range...
+const SHOULDER: f32 = 0.01;
+/// ...made of values each at least this many times as populated as those below the shoulder, and at least
+/// `SHOULDER_MIN` samples (a sparse gradient's values are not a shoulder).
+const SHOULDER_SPIKE: f64 = 2.0;
+const SHOULDER_MIN: f64 = 100.0;
+
+/// The lowest value of the run of crowded values that leads up to colour `c`'s plateau at `point` (`point` itself
+/// when there is none): the shoulder of samples that saturated a little early.
+fn shoulder_edge(hist: &[[u32; 3]], c: usize, point: usize, range: f32) -> usize {
+    let span = ((SHOULDER * range) as usize).max(1);
+    let floor = point.saturating_sub(span);
+    let bg_from = floor.saturating_sub(NEIGHBOURHOOD);
+    let bg = (bg_from..floor).map(|u| f64::from(hist[u][c])).sum::<f64>() / (floor - bg_from).max(1) as f64;
+    let threshold = (SHOULDER_SPIKE * bg).max(SHOULDER_MIN);
+    (floor..point).rev().take_while(|&u| f64::from(hist[u][c]) >= threshold).last().unwrap_or(point)
+}
+
 // CR3 gain-normalized saturation can occupy several nearby codes, rather than one exact value.
 #[cfg(test)]
 const CR3_BINS: usize = 256;
@@ -62,6 +80,14 @@ impl RawImage {
     /// The value each colour's samples saturate at, when that is clearly below the stated white level
     /// (see the module docs). Only single-plane integer CFA data is examined.
     pub fn saturation_points(&self) -> [Option<u16>; 3] {
+        self.saturation_plateaus().map(|p| p.map(|(point, _)| point))
+    }
+
+    /// Each colour's saturation plateau, as its most populated value ([`Self::saturation_points`]) and the lower
+    /// edge of the shoulder that leads up to it. A sensor's photosites don't all saturate at one code: a Nikon D800E
+    /// NEF's green piles up at 15781, but its clipped samples spread down to about 15750 (some areas sit at 15768),
+    /// and those left below the point stay "unclipped" and tint the light magenta.
+    fn saturation_plateaus(&self) -> [Option<(u16, u16)>; 3] {
         let none = [None; 3];
         let (RawData::U16(d), Some(cfa)) = (&self.data, &self.cfa) else { return none };
         let white = self.white_at(0);
@@ -102,7 +128,7 @@ impl RawImage {
             let from = (v + ((ABOVE_MARGIN * (white - black)) as usize).max(1) + 1).min(hist.len());
             let above: u64 = hist[from..].iter().map(|h| h[c] as u64).sum();
             if n as f64 >= MIN_SPIKE * (below as f64 / NEIGHBOURHOOD as f64).max(1.0) && above as f64 <= MAX_ABOVE * n as f64 {
-                out[c] = Some(v as u16);
+                out[c] = Some((v as u16, shoulder_edge(&hist, c, v, white - black) as u16));
             }
         }
         out
@@ -112,7 +138,8 @@ impl RawImage {
     /// stated white level, so highlight reconstruction recognises them as clipped. Returns how many
     /// samples changed (0: the data is untouched).
     pub fn lift_clipped_samples(&mut self) -> usize {
-        let points = self.saturation_points();
+        // from the lower edge of each plateau's shoulder, so the whole clipped area counts as clipped
+        let points = self.saturation_plateaus().map(|p| p.map(|(_, edge)| edge));
         if points.iter().all(Option::is_none) {
             return 0;
         }
@@ -243,6 +270,32 @@ mod tests {
                 *v = 528 + (*v - 528) % 3000;
             }
         }
+    }
+
+    /// A D800E's green (from a real NEF): about 110 samples a value below 15750, then a shoulder rising to the
+    /// plateau at 15781. The shoulder is clipped too; a sparse gradient's single samples are not a shoulder.
+    #[test]
+    fn the_shoulder_below_a_plateau_is_clipped_too() {
+        let mut hist = vec![[0u32; 3]; 65536];
+        for (u, h) in hist.iter_mut().enumerate().take(15750).skip(15000) {
+            h[1] = 100 + (u % 20) as u32;
+        }
+        let shoulder = [207, 264, 304, 346, 431, 486, 657, 1052, 1336, 1611, 1751, 1939, 2104, 2232, 2471, 2701, 2896, 3019, 6553, 3620];
+        for (k, n) in shoulder.into_iter().enumerate() {
+            hist[15750 + k][1] = n;
+        }
+        for u in 15770..15781 {
+            hist[u][1] = 4000;
+        }
+        hist[15781][1] = 1_235_765;
+        assert_eq!(super::shoulder_edge(&hist, 1, 15781, 16320.0), 15751);
+        // no crowd below the plateau: the plateau alone
+        let mut sparse = vec![[0u32; 3]; 65536];
+        for h in sparse.iter_mut().take(3567).skip(3000) {
+            h[0] = 2;
+        }
+        sparse[3567][0] = 500;
+        assert_eq!(super::shoulder_edge(&sparse, 0, 3567, 3567.0), 3567);
     }
 
     #[test]
