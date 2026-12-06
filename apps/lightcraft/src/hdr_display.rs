@@ -7,7 +7,7 @@
 //! Windows HDR via scRGB float or HDR10 swap chains, Wayland via the colour-management protocol),
 //! a surface format that carries values above 1.0 (`Rgba16Float`) or a 10-bit PQ signal
 //! (`Rgb10a2Unorm`), and a display with headroom above SDR white. The window asks for a float
-//! scRGB / EDR surface with `LIGHTCRAFT_HDR_DISPLAY=1` ([`surface_requested`]); HDR edits are then
+//! scRGB / EDR surface unless `LIGHTCRAFT_HDR_DISPLAY=0` ([`surface_requested`]); HDR edits are then
 //! shown as gain map viewers show them, blended for the display's headroom
 //! (`lightcraft_engine::media::render::adapt_hdr`).
 
@@ -116,10 +116,16 @@ pub fn choose(target: Option<TextureFormat>, platform: Platform, display_headroo
     }
 }
 
-/// Whether to ask for an HDR window surface (`Rgba16Float` scRGB / EDR) at start: only with
-/// `LIGHTCRAFT_HDR_DISPLAY=1` while the HDR view is being finished.
+/// Whether to ask for an HDR window surface (`Rgba16Float` scRGB / EDR) at start: yes, unless switched off with
+/// `LIGHTCRAFT_HDR_DISPLAY=0` (`off`, `false`, `no`). On a display in SDR mode the window still shows SDR
+/// ([`choose`]), and the Edit panel's HDR histogram marks the display's headroom as Lightroom's does.
 pub fn surface_requested() -> bool {
-    std::env::var("LIGHTCRAFT_HDR_DISPLAY").ok().is_some_and(|v| matches!(v.trim(), "1" | "on" | "true" | "yes"))
+    !opted_out(std::env::var("LIGHTCRAFT_HDR_DISPLAY").ok().as_deref())
+}
+
+/// Whether `LIGHTCRAFT_HDR_DISPLAY`'s value switches HDR display off.
+fn opted_out(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
 }
 
 /// What the UI's white is written as on an scRGB surface, where 1.0 is 80 nits: `sdr_white_nits / 80`.
@@ -212,7 +218,7 @@ fn log_decision(out: DisplayOutput, headroom: Option<f32>) {
 /// draws, the display's headroom isn't known, so an HDR-ready window says so here and
 /// [`DisplayRange`] logs the decision once it is.
 pub fn report(target: Option<TextureFormat>) -> DisplayOutput {
-    let disabled = std::env::var("LIGHTCRAFT_HDR_DISPLAY").ok().is_some_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"));
+    let disabled = opted_out(std::env::var("LIGHTCRAFT_HDR_DISPLAY").ok().as_deref());
     let out = choose(target, Platform::current(), None, disabled);
     log_decision(out, None);
     out
@@ -222,6 +228,17 @@ pub fn report(target: Option<TextureFormat>) -> DisplayOutput {
 mod tests {
     use super::*;
     use TextureFormat as F;
+
+    /// HDR display is on unless switched off: unset, `1` or anything else asks for the HDR surface.
+    #[test]
+    fn hdr_display_is_on_unless_switched_off() {
+        for off in ["0", "off", "OFF", " false ", "no"] {
+            assert!(opted_out(Some(off)), "{off:?}");
+        }
+        for on in [None, Some("1"), Some("on"), Some("yes"), Some("")] {
+            assert!(!opted_out(on), "{on:?}");
+        }
+    }
 
     #[test]
     fn eight_bit_surfaces_are_sdr() {

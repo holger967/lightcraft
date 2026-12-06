@@ -581,7 +581,7 @@ fn main() -> eframe::Result {
     let win_files = std::sync::Arc::new(window_files(in_memory));
     let window_gpu::Chosen { renderer, mut wgpu_options, which: window_renderer, notice: window_notice } =
         window_gpu::choose(&win_files, compose_window);
-    // HDR display (opt-in while it's being built): a float scRGB / EDR surface when offered
+    // HDR display (on unless LIGHTCRAFT_HDR_DISPLAY=0): a float scRGB / EDR surface when offered
     wgpu_options.hdr_surface = hdr_display::surface_requested();
     win_files.arm(window_renderer);
     let win_files_app = win_files.clone();
